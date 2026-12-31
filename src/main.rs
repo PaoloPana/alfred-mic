@@ -5,7 +5,9 @@ use std::cmp::min;
 use std::error::Error;
 use std::io;
 use std::io::Write;
-use alfred_core::AlfredModule;
+use std::time::Duration;
+use alfred_core::{AlfredModule, ModuleDetailsBuilder};
+use alfred_core::config::Config;
 use alfred_core::log::debug;
 use alfred_core::tokio;
 use alfred_core::message::{Message, MessageType};
@@ -69,7 +71,7 @@ fn frame_to_bytes(frame: &[i16]) -> Vec<u8> {
 
 fn get_frame_avg(frame: &[i16]) -> f64 {
     let frame_sum = frame.iter()
-        .map(|v| i64::from(v.abs()))
+        .map(|v| i64::from(v.unsigned_abs()))
         .sum::<i64>();
     i64_to_f64_unchecked(frame_sum) / usize_to_f64_unchecked(frame.len())
 }
@@ -149,10 +151,32 @@ async fn record(module: &AlfredModule, device_name: &str, dir: &str, threshold: 
     Ok(path.to_string())
 }
 
+/// Connects the module without a persistent session: a request to record is meaningful only when it is sent, so the
+/// broker must not keep the ones published while the module is offline.
+async fn get_module() -> Result<AlfredModule, Box<dyn Error>> {
+    let mut config = Config::read(Some(MODULE_NAME));
+    config.alfred.session_expiry_secs = 0;
+    let details = ModuleDetailsBuilder::new()
+        .module_name(MODULE_NAME)
+        .version(env!("CARGO_PKG_VERSION"))
+        .config(Some(config))
+        .build();
+    Ok(AlfredModule::new_with_details(details).await?)
+}
+
+/// Discards the requests received while recording: they would start another recording right after this one.
+async fn discard_pending_requests(module: &AlfredModule) -> Result<(), Box<dyn Error>> {
+    while let Ok(received) = tokio::time::timeout(Duration::ZERO, module.receive()).await {
+        let (_, message) = received?;
+        debug!("Discarding the request {}: already recording", message.id);
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     env_logger::init();
-    let mut module = AlfredModule::new(MODULE_NAME, env!("CARGO_PKG_VERSION")).await?;
+    let mut module = get_module().await?;
     let device_name = module.config.get_module_value("device").unwrap_or_else(|| "default".to_string());
     let silent_limit = module.config.get_module_value("silent_limit")
         .map_or(50, |s| s.parse::<i64>().expect("Failed to parse silent_limit as i32"));
@@ -167,16 +191,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let (_, message) = module.receive().await?;
         module.send_event(MODULE_NAME, USER_START_RECORDING_EVENT, &Message::default()).await?;
         let audio_file = record(&module, device_name.as_str(), tmp_dir.as_str(), threshold, silent_limit).await?;
+        // before notifying the end: from then on a new request is legitimate
+        discard_pending_requests(&module).await?;
         let event_message = Message { payload: audio_file.clone().into(), message_type: MessageType::Audio, ..Message::default() };
         module.send_event(MODULE_NAME, USER_STOP_RECORDING_EVENT, &event_message).await?;
-        let (topic, reply) = message.reply(audio_file, MessageType::Audio)?;
-        module.send(&topic, &reply).await?;
+        // the reply is optional: the audio is also available through the events
+        if !message.response_topics.is_empty() {
+            let (topic, reply) = message.reply(audio_file, MessageType::Audio)?;
+            module.send(&topic, &reply).await?;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn average_of_saturated_samples() {
+        assert!((get_frame_avg(&[i16::MIN; 4]) - 32_768.0).abs() < f64::EPSILON);
+        assert!((get_frame_avg(&[-10, 10, 20, 0]) - 10.0).abs() < f64::EPSILON);
+    }
 
     fn render(level: f64, threshold: Option<f64>) -> String {
         LevelIndicator { max_level: 1000.0, threshold }.render(level).expect("Unable to render the bar")
