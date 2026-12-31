@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased] - yyyy-mm-dd
+### Fixed
+- The module no longer panics while recording when the noise measured at start-up is high: a threshold out of the scale of the level bar is shown at its end
 
 ## [0.3.0] - 2026-12-31
 ### Added

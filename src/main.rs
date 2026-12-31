@@ -19,6 +19,7 @@ const USER_RECORD_DATA_EVENT: &str = "user_recorded";
 const USER_START_RECORDING_EVENT: &str = "user_start_recording";
 const USER_STOP_RECORDING_EVENT: &str = "user_stop_recording";
 const FRAME_LENGTH: usize = 512;
+const LEVEL_BAR_WIDTH: usize = 78;
 
 struct LevelIndicator {
     max_level: f64,
@@ -37,27 +38,29 @@ impl LevelIndicator {
     }
 
     fn show(&self, level: f64, label: f64) -> Result<(), Box<dyn Error>> {
-        let width = 80;
-        let content_width = width - 2;
         print!("\r\0|");
-        let asterisks = min(
-            content_width,
-            f64_to_i64_unchecked(level / self.max_level * i64_to_f64_unchecked(content_width))
-        ).unsigned_abs();
-        let spaces = content_width.unsigned_abs() - asterisks;
-        let asterisks = usize::try_from(asterisks)?;
-        let spaces = usize::try_from(spaces)?;
-        let mut level_str = String::from_utf8(vec![b'*'; asterisks])? + String::from_utf8(vec![b' '; spaces])?.as_str();
-        if let Some(threshold) = self.threshold {
-            let padding = f64_to_i64_unchecked(threshold / 1_000.0 * i64_to_f64_unchecked(content_width));
-            let threshold_pos = usize::try_from(1 + padding.unsigned_abs())?;
-            level_str.replace_range(threshold_pos..=threshold_pos, "O");
-        }
+        let level_str = self.render(level)?;
         print!("{level_str}| {label}                     ");
         io::stdout().flush()?;
         Ok(())
     }
 
+    /// The bar for `level`, always `LEVEL_BAR_WIDTH` chars long: values out of scale are shown at its end.
+    fn render(&self, level: f64) -> Result<String, Box<dyn Error>> {
+        let asterisks = self.position(level)?;
+        let mut bar = "*".repeat(asterisks) + " ".repeat(LEVEL_BAR_WIDTH - asterisks).as_str();
+        if let Some(threshold) = self.threshold {
+            let threshold_pos = min(self.position(threshold)? + 1, LEVEL_BAR_WIDTH - 1);
+            bar.replace_range(threshold_pos..=threshold_pos, "O");
+        }
+        Ok(bar)
+    }
+
+    /// Converts a level to a number of chars of the bar, at most `LEVEL_BAR_WIDTH`.
+    fn position(&self, level: f64) -> Result<usize, Box<dyn Error>> {
+        let position = f64_to_i64_unchecked(level / self.max_level * usize_to_f64_unchecked(LEVEL_BAR_WIDTH));
+        Ok(min(usize::try_from(position)?, LEVEL_BAR_WIDTH))
+    }
 }
 
 fn frame_to_bytes(frame: &[i16]) -> Vec<u8> {
@@ -168,5 +171,36 @@ async fn main() -> Result<(), Box<dyn Error>> {
         module.send_event(MODULE_NAME, USER_STOP_RECORDING_EVENT, &event_message).await?;
         let (topic, reply) = message.reply(audio_file, MessageType::Audio)?;
         module.send(&topic, &reply).await?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(level: f64, threshold: Option<f64>) -> String {
+        LevelIndicator { max_level: 1000.0, threshold }.render(level).expect("Unable to render the bar")
+    }
+
+    #[test]
+    fn shows_level_and_threshold() {
+        let bar = render(500.0, Some(750.0));
+        assert_eq!(bar.len(), LEVEL_BAR_WIDTH);
+        assert_eq!(bar.matches('*').count(), 39);
+        assert_eq!(bar.find('O'), Some(59));
+    }
+
+    #[test]
+    fn threshold_out_of_scale_is_at_the_end_of_the_bar() {
+        for threshold in [980.0, 1000.0, 1100.0, 100_000.0] {
+            let bar = render(0.0, Some(threshold));
+            assert_eq!(bar.len(), LEVEL_BAR_WIDTH);
+            assert_eq!(bar.find('O'), Some(LEVEL_BAR_WIDTH - 1), "threshold {threshold}");
+        }
+    }
+
+    #[test]
+    fn level_out_of_scale_fills_the_bar() {
+        assert_eq!(render(5000.0, None), "*".repeat(LEVEL_BAR_WIDTH));
     }
 }
