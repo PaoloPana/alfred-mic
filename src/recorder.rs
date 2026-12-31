@@ -84,7 +84,7 @@ fn find_device(device_name: Option<&str>) -> Result<Device, Box<dyn Error>> {
             let mut available = Vec::new();
             for device in host.input_devices()? {
                 let id = device_id(&device);
-                let description = device.description().map(|desc| desc.name().to_string()).unwrap_or_default();
+                let description = device.description().map_or_else(|_| String::new(), |desc| desc.name().to_string());
                 if id == name || description == name || device.id().is_ok_and(|full_id| full_id.to_string() == name) {
                     return Ok(device);
                 }
@@ -259,6 +259,6 @@ mod tests {
     #[test]
     fn keeps_partial_frame_until_complete() {
         let frames = frames_from(1, SAMPLE_RATE, &[0.1; 511], 512);
-        assert!(frames.is_empty());
+        assert_eq!(frames, [] as [Vec<i16>; 0]);
     }
 }
