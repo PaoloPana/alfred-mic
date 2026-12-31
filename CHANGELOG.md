@@ -1,5 +1,7 @@
 # Changelog
 
+## [Unreleased] - yyyy-mm-dd
+
 ## [0.3.0] - 2026-12-31
 ### Added
 - The audio is streamed while recording: the event `user_recorded` now carries `StreamAudio` chunks (binary payload: 16 kHz, mono, 16 bit little endian PCM), closed by an empty chunk with `is_final` set
