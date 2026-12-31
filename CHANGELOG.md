@@ -1,7 +1,11 @@
 # Changelog
 
 ## [Unreleased] - yyyy-mm-dd
+### Added
+- The audio is streamed while recording: the event `user_recorded` now carries `StreamAudio` chunks (binary payload: 16 kHz, mono, 16 bit little endian PCM), closed by an empty chunk with `is_final` set
+
 ### Changed
+- **Breaking:** the path of the recorded file is now sent with the new event `user_stop_recording`, instead of `user_recorded`
 - Replaced `pv_recorder` (Picovoice retired its Rust SDK and yanked every version from crates.io) with a `cpal`-based recorder
 - `device` now matches the ALSA device id (e.g. `hw:CARD=Device,DEV=0`) or its description; `default` selects the default input device
 
