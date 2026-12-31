@@ -3,6 +3,11 @@
 ## [Unreleased] - yyyy-mm-dd
 ### Fixed
 - The module no longer panics while recording when the noise measured at start-up is high: a threshold out of the scale of the level bar is shown at its end
+- A request without response topics no longer stops the module: the reply is sent only if there is a response topic
+- The debug build no longer panics when the microphone saturates
+
+### Changed
+- The requests received while the module is offline or already recording are discarded, instead of starting other recordings later
 
 ## [0.3.0] - 2026-12-31
 ### Added
